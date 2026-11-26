@@ -27,15 +27,15 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.Alignment
-import com.arconn.resturant.roomdb.Hall
+import com.arconn.resturant.localdb.entity.FloorEntity
 
 @Composable
 fun HallScreen(
     modifier: Modifier = Modifier,
-    halls: List<Hall>,
-    onHallClick: (Hall) -> Unit,
+    halls: List<FloorEntity>,
+    onHallClick: (FloorEntity) -> Unit,
     onAddHall: () -> Unit
-) {
+){
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -55,18 +55,15 @@ fun HallScreen(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(halls, key = { it.id }) { hall ->
-                val hallId = hall.hallNumber
+            items(halls, key = { it.id }) { floor ->
+
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onHallClick(hall)
+                            onHallClick(floor)
                         },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color.Transparent
-                    )
+                    // Keep your existing Card styling
                 ) {
                     Column(
                         modifier = Modifier
@@ -75,16 +72,14 @@ fun HallScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Image(
-                            painter = painterResource(
-                                id = R.drawable.hall_icon
-                            ),
-                            contentDescription = "Hall $hallId",
+                            painter = painterResource(R.drawable.hall_icon),
+                            contentDescription = floor.name,
                             modifier = Modifier.size(120.dp),
                             contentScale = ContentScale.Fit
                         )
 
                         Text(
-                            text = "Hall $hallId",
+                            text = floor.name,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )

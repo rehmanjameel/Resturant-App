@@ -36,45 +36,251 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.arconn.resturant.localdb.RestaurantRepository
 
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Receipt
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.room3.Delete
+import com.arconn.resturant.localdb.entity.OrderItemEntity
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import androidx.compose.material.icons.filled.Print
 data class MenuFood(
-    val id: Int,
+    val id: Long,
     val name: String,
-    val price: Int,
+    val price: Double,
     val color: Color
 )
 
 @Composable
 fun OrdersScreen(
-    hallId: Int,
-    tableId: Int,
+    floorName: String,
+    tableName: String,
+    tableId: Long,
+    repository: RestaurantRepository,
     onBack: () -> Unit
 ) {
-    val menu = remember {
-        listOf(
-            MenuFood(1, "چکن کباب", 80, Color(0xFF315BC5)),
-            MenuFood(2, "اسپیشل چکن", 200, Color(0xFFD92E25)),
-            MenuFood(3, "چکن چلی", 80, Color(0xFF087E70)),
-            MenuFood(4, "چائنیز فل پلیٹ", 250, Color(0xFFC638A8)),
-            MenuFood(5, "چائنیز ہاف", 150, Color(0xFFE3C52B)),
-            MenuFood(6, "چائنیز مکس", 300, Color(0xFF263747)),
-            MenuFood(7, "خمیری روٹی", 25, Color(0xFF14C927)),
-            MenuFood(8, "سادہ روٹی", 20, Color(0xFFD83EBC)),
-            MenuFood(9, "چپاتی روٹی", 20, Color(0xFF20BEB8)),
-            MenuFood(10, "رائتہ", 30, Color(0xFF168C79))
+    val scope = rememberCoroutineScope()
+
+    // Get the existing open order, or create one.
+    var orderId by remember(tableId) {
+        mutableStateOf<Long?>(null)
+    }
+
+    var itemToDelete by remember {
+        mutableStateOf<OrderItemEntity?>(null)
+    }
+
+    var showBill by remember {
+        mutableStateOf(false)
+    }
+
+    var showPrintedMessage by remember {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(tableId) {
+        orderId = repository.getOrCreateOpenOrder(tableId)
+    }
+
+    // Load menu products from Room.
+    val products by repository.observeProducts()
+        .collectAsState(initial = emptyList())
+
+    // Observe saved order items.
+    val itemsFlow = remember(orderId) {
+        orderId?.let {
+            repository.observeOrderItems(it)
+        } ?: kotlinx.coroutines.flow.flowOf(
+            emptyList<OrderItemEntity>()
         )
     }
 
-    val quantities = remember {
-        mutableStateMapOf<Int, Int>()
+    val orderItems by itemsFlow.collectAsState(
+        initial = emptyList()
+    )
+
+    // Colors are UI properties, not database fields.
+    val colors = listOf(
+        Color(0xFF315BC5),
+        Color(0xFFD92E25),
+        Color(0xFF087E70),
+        Color(0xFFC638A8),
+        Color(0xFFE3C52B),
+        Color(0xFF263747),
+        Color(0xFF14C927),
+        Color(0xFFD83EBC),
+        Color(0xFF20BEB8),
+        Color(0xFF168C79)
+    )
+
+    val menu = products.mapIndexed { index, product ->
+        MenuFood(
+            id = product.id,
+            name = product.name,
+            price = product.salePrice,
+            color = colors[index % colors.size]
+        )
     }
 
-    val grossTotal by remember {
-        derivedStateOf {
-            menu.sumOf { food ->
-                food.price * (quantities[food.id] ?: 0)
+    // Total is calculated from saved order items.
+    val grossTotal = orderItems.sumOf {
+        it.total
+    }
+
+    itemToDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = {
+                itemToDelete = null
+            },
+            title = {
+                Text("Remove Item?")
+            },
+            text = {
+                Text("Do you want to remove ${item.productName} from this order?")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            repository.deleteOrderItem(item.id)
+                            itemToDelete = null
+                        }
+                    }
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        itemToDelete = null
+                    }
+                ) {
+                    Text("Cancel")
+                }
             }
-        }
+        )
+    }
+
+    // BILL PREVIEW
+    if (showBill) {
+        AlertDialog(
+            onDismissRequest = {
+                showBill = false
+            },
+            title = {
+                Text("Customer Bill")
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "$floorName / Table $tableName",
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    HorizontalDivider()
+
+                    orderItems.forEach { item ->
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(item.productName)
+                                Text("Rs. ${item.total.toInt()}")
+                            }
+
+                            Text(
+                                text = "${item.quantity} × Rs. ${item.unitPrice}",
+                                fontSize = 12.sp,
+                                color = Color.Gray
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            "Grand Total",
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Text(
+                            "Rs. ${grossTotal.toInt()}",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            val currentOrderId = orderId ?: return@launch
+
+                            repository.completeOrder(currentOrderId)
+
+                            showBill = false
+                            showPrintedMessage = true
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Print,
+                        contentDescription = null
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text("Print Bill (Demo)")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBill = false
+                    }
+                ) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+
+// DEMO PRINT SUCCESS
+    if (showPrintedMessage) {
+        AlertDialog(
+            onDismissRequest = {
+                showPrintedMessage = false
+                onBack()
+            },
+            title = {
+                Text("Success")
+            },
+            text = {
+                Text("Bill printed successfully! (Demo)")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showPrintedMessage = false
+                        onBack()
+                    }
+                ) {
+                    Text("OK")
+                }
+            }
+        )
     }
 
     Scaffold(
@@ -88,14 +294,14 @@ fun OrdersScreen(
                 .background(Color(0xFFF2EEDC))
                 .padding(8.dp)
         ) {
-            // Use the compact layout on phones.
+
             val compact = maxWidth < 600.dp
 
             Column(
                 modifier = Modifier.fillMaxSize()
             ) {
 
-                // Header: back icon and selected table
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -109,128 +315,331 @@ fun OrdersScreen(
                     }
 
                     Text(
-                        text = "H$hallId / T$tableId",
+                        text = "$floorName / Table $tableName",
                         modifier = Modifier.weight(1f),
                         fontSize = if (compact) 16.sp else 20.sp,
                         fontWeight = FontWeight.Bold
                     )
 
                     Text(
-                        text = "Rs. $grossTotal",
+                        text = "Rs. ${grossTotal.toInt()}",
                         fontSize = if (compact) 16.sp else 20.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                // Keep actions on a separate line on phones.
+                // Save & return. Items are already saved in Room.
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { quantities.clear() },
-                        modifier = Modifier.weight(1f).height(42.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFFB3261E)
-                        )
+                        onClick = onBack,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Text("Cancel")
+                        Text("Save & Back")
                     }
 
                     Button(
                         onClick = {
-                            // Connect to Room when order saving is added.
+                            if (orderItems.isNotEmpty()) {
+                                showBill = true
+                            }
                         },
-                        modifier = Modifier.weight(1f).height(42.dp),
-                        shape = RoundedCornerShape(8.dp)
+                        enabled = orderItems.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF087E70)
+                        )
                     ) {
-                        Text("Save Order")
+                        Icon(
+                            imageVector = Icons.Default.Receipt,
+                            contentDescription = null
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text("Show Bill")
                     }
                 }
 
-                // Menu list
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(menu, key = { it.id }) { food ->
 
-                        // Portrait: name/price above the buttons.
-                        // Landscape/tablet: name, price and buttons in one row.
-                        if (compact) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        Color.White.copy(alpha = 0.45f),
-                                        RoundedCornerShape(8.dp)
-                                    )
-                                    .padding(6.dp),
-                                verticalArrangement =
-                                    Arrangement.spacedBy(5.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment =
-                                        Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = food.name,
-                                        modifier = Modifier.weight(1f),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF6E174F)
-                                    )
+                if (orderId == null) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
 
-                                    Text(
-                                        text = "Rs. ${food.price}",
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
+                        // ORDER SUMMARY
+                        item {
+                            Text(
+                                text = "Current Order",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF6E174F),
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            )
+                        }
 
-                                QuantityButtons(
-                                    food = food,
-                                    onQuantitySelected = { number ->
-                                        quantities[food.id] =
-                                            (quantities[food.id] ?: 0) +
-                                                    number
-                                    }
+                        if (orderItems.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "No items added yet.",
+                                    color = Color.Gray,
+                                    modifier = Modifier.padding(bottom = 8.dp)
                                 )
                             }
                         } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment =
-                                    Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = food.name,
-                                    modifier = Modifier.width(145.dp),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF6E174F)
-                                )
+                            items(
+                                items = orderItems,
+                                key = { "order_${it.id}" }
+                            ) { orderItem ->
 
-                                Text(
-                                    text = "${food.price}",
-                                    modifier = Modifier.width(48.dp),
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(8.dp),
+                                    colors = CardDefaults.cardColors(
+                                        containerColor = Color.White
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(
+                                                text = orderItem.productName,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF6E174F)
+                                            )
 
-                                QuantityButtons(
-                                    food = food,
-                                    onQuantitySelected = { number ->
-                                        quantities[food.id] =
-                                            (quantities[food.id] ?: 0) +
-                                                    number
-                                    },
-                                    modifier = Modifier.weight(1f)
+                                            Text(
+                                                text = "Added at: ${
+                                                    if (orderItem.createdAt > 0L) {
+                                                        SimpleDateFormat(
+                                                            "hh:mm a",
+                                                            Locale.getDefault()
+                                                        ).format(Date(orderItem.createdAt))
+                                                    } else {
+                                                        "Previous order"
+                                                    }
+                                                }",
+                                                fontSize = 11.sp,
+                                                color = Color.Gray
+                                            )
+
+                                            Text(
+                                                text = "Rs. ${orderItem.unitPrice} each",
+                                                fontSize = 12.sp,
+                                                color = Color.Gray
+                                            )
+
+                                            Text(
+                                                text = "Total: Rs. ${orderItem.total.toInt()}",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    repository.updateOrderItemQuantity(
+                                                        itemId = orderItem.id,
+                                                        change = -1.0
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "−",
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        Text(
+                                            text = orderItem.quantity.toString()
+                                                .removeSuffix(".0"),
+                                            fontWeight = FontWeight.Bold
+                                        )
+
+                                        IconButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    repository.updateOrderItemQuantity(
+                                                        itemId = orderItem.id,
+                                                        change = 1.0
+                                                    )
+                                                }
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "+",
+                                                fontSize = 22.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        IconButton(
+                                            onClick = {
+                                                itemToDelete = orderItem
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "Remove item",
+                                                tint = Color.Red
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // MENU SECTION
+                        item {
+                            Text(
+                                text = "Menu",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF6E174F),
+                                modifier = Modifier.padding(
+                                    top = 12.dp,
+                                    bottom = 6.dp
                                 )
+                            )
+                        }
+
+                        if (menu.isEmpty()) {
+                            item {
+                                Text("No available menu products found.")
+                            }
+                        } else {
+                            items(
+                                items = menu,
+                                key = { "menu_${it.id}" }
+                            ) { food ->
+
+                                val savedQuantity = orderItems
+                                    .filter { it.productId == food.id }
+                                    .sumOf { it.quantity }
+
+                                if (compact) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(
+                                                Color.White.copy(alpha = 0.45f),
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .padding(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = food.name,
+                                                modifier = Modifier.weight(1f),
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF6E174F)
+                                            )
+
+                                            Text(
+                                                text = "Rs. ${food.price}",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        if (savedQuantity > 0) {
+                                            Text(
+                                                text = "Added: ${savedQuantity.toInt()}",
+                                                fontSize = 12.sp,
+                                                color = Color(0xFF087E70)
+                                            )
+                                        }
+
+                                        QuantityButtons(
+                                            food = food,
+                                            onQuantitySelected = { number ->
+                                                scope.launch {
+                                                    repository.addOrderItem(
+                                                        orderId = orderId!!,
+                                                        productId = food.id,
+                                                        productName = food.name,
+                                                        quantity = number.toDouble(),
+                                                        unitPrice = food.price
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.width(145.dp)
+                                        ) {
+                                            Text(
+                                                text = food.name,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF6E174F)
+                                            )
+
+                                            if (savedQuantity > 0) {
+                                                Text(
+                                                    text = "Added: ${savedQuantity.toInt()}",
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        }
+
+                                        Text(
+                                            text = "${food.price}",
+                                            modifier = Modifier.width(65.dp),
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+
+                                        QuantityButtons(
+                                            food = food,
+                                            modifier = Modifier.weight(1f),
+                                            onQuantitySelected = { number ->
+                                                scope.launch {
+                                                    repository.addOrderItem(
+                                                        orderId = orderId!!,
+                                                        productId = food.id,
+                                                        productName = food.name,
+                                                        quantity = number.toDouble(),
+                                                        unitPrice = food.price
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -239,5 +648,6 @@ fun OrdersScreen(
         }
     }
 }
+
 
 

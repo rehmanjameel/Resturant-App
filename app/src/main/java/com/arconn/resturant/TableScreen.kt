@@ -32,16 +32,16 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import com.arconn.resturant.roomdb.RestaurantTable
+import com.arconn.resturant.localdb.entity.RestaurantTableEntity
 
 @Composable
 fun TableScreen(
     modifier: Modifier = Modifier,
-    hallId: Int,
-    tables: List<RestaurantTable>,
+    hallName: String,
+    tables: List<RestaurantTableEntity>,
     onBack: () -> Unit,
     onAddTable: () -> Unit,
-    onTableClick: (Int) -> Unit
+    onTableClick: (RestaurantTableEntity) -> Unit
 ) {
     Column(
         modifier = modifier
@@ -65,7 +65,7 @@ fun TableScreen(
             }
 
             Text(
-                text = "Hall $hallId - Tables",
+                text = "$hallName - Tables",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -79,17 +79,14 @@ fun TableScreen(
         ) {
 
             items(tables, key = { it.id }) { table ->
-                val tableId = table.tableNumber
+
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onTableClick(tableId)
+                            onTableClick(table)
                         },
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = Color.Transparent
-                    )
+                    // Keep your existing Card styling
                 ) {
                     Column(
                         modifier = Modifier
@@ -98,16 +95,14 @@ fun TableScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Image(
-                            painter = painterResource(
-                                id = R.drawable.table_icon
-                            ),
-                            contentDescription = "Table $tableId",
+                            painter = painterResource(R.drawable.table_icon),
+                            contentDescription = "Table ${table.name}",
                             modifier = Modifier.size(120.dp),
                             contentScale = ContentScale.Fit
                         )
 
                         Text(
-                            text = "$tableId",
+                            text = table.name,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )

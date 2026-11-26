@@ -48,5 +48,7 @@ data class OrderItemEntity(
 
     val total: Double,
 
-    val notes: String? = null
+    val notes: String? = null,
+
+    val createdAt: Long = System.currentTimeMillis()
 )

@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,10 +22,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import com.arconn.resturant.roomdb.AppDatabase
-import com.arconn.resturant.roomdb.RestaurantRepository
 import com.arconn.resturant.ui.theme.ResturantTheme
 import kotlinx.coroutines.launch
+
+import com.arconn.resturant.localdb.RestaurantDatabaseProvider
+import com.arconn.resturant.localdb.RestaurantRepository
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,7 +46,7 @@ fun RestaurantApp() {
     val context = LocalContext.current
 
     val database = remember {
-        AppDatabase.getDatabase(context)
+        RestaurantDatabaseProvider.getDatabase(context)
     }
 
     val repository = remember {
@@ -53,19 +55,23 @@ fun RestaurantApp() {
 
     val scope = rememberCoroutineScope()
 
-    val halls by repository.observeHalls()
+    val floors by repository.observeFloors()
         .collectAsState(initial = emptyList())
 
-    var selectedHallDbId by remember {
-        mutableIntStateOf(0)
+    var selectedFloorId by remember {
+        mutableLongStateOf(0L)
     }
 
-    var selectedHallNumber by remember {
-        mutableIntStateOf(1)
+    var selectedFloorName by remember {
+        mutableStateOf("Hall 1")
     }
 
-    var selectedTable by remember {
-        mutableIntStateOf(1)
+    var selectedTableId by remember {
+        mutableLongStateOf(0L)
+    }
+
+    var selectedTableName by remember {
+        mutableStateOf("1")
     }
 
     var currentScreen by remember {
@@ -73,11 +79,12 @@ fun RestaurantApp() {
     }
 
     val tables by repository
-        .observeTables(selectedHallDbId)
+        .observeTables(selectedFloorId)
         .collectAsState(initial = emptyList())
 
     LaunchedEffect(repository) {
         repository.initializeRestaurant()
+        repository.initializeMenuIfEmpty()
     }
 
     Scaffold(
@@ -89,17 +96,15 @@ fun RestaurantApp() {
             "halls" -> {
                 HallScreen(
                     modifier = Modifier.padding(innerPadding),
-                    halls = halls,
-
-                    onHallClick = { hall ->
-                        selectedHallDbId = hall.id
-                        selectedHallNumber = hall.hallNumber
+                    halls = floors,
+                    onHallClick = { floor ->
+                        selectedFloorId = floor.id
+                        selectedFloorName = floor.name
                         currentScreen = "tables"
                     },
-
                     onAddHall = {
                         scope.launch {
-                            repository.addHall()
+                            repository.addFloor()
                         }
                     }
                 )
@@ -108,21 +113,19 @@ fun RestaurantApp() {
             "tables" -> {
                 TableScreen(
                     modifier = Modifier.padding(innerPadding),
-                    hallId = selectedHallNumber,
+                    hallName = selectedFloorName,
                     tables = tables,
-
                     onBack = {
                         currentScreen = "halls"
                     },
-
                     onAddTable = {
                         scope.launch {
-                            repository.addTable(selectedHallDbId)
+                            repository.addTable(selectedFloorId)
                         }
                     },
-
-                    onTableClick = { tableNumber ->
-                        selectedTable = tableNumber
+                    onTableClick = { table ->
+                        selectedTableId = table.id
+                        selectedTableName = table.name
                         currentScreen = "orders"
                     }
                 )
@@ -130,8 +133,10 @@ fun RestaurantApp() {
 
             "orders" -> {
                 OrdersScreen(
-                    hallId = selectedHallNumber,
-                    tableId = selectedTable,
+                    floorName = selectedFloorName,
+                    tableName = selectedTableName,
+                    tableId = selectedTableId,
+                    repository = repository,
                     onBack = {
                         currentScreen = "tables"
                     }
