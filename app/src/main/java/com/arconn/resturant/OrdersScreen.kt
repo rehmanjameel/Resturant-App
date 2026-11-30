@@ -1,4 +1,3 @@
-
 package com.arconn.resturant
 
 import androidx.compose.foundation.background
@@ -50,6 +49,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.material.icons.filled.Print
+
+import com.arconn.resturant.data.remote.RetrofitClient
+import com.arconn.resturant.data.remote.dto.ProductDto
+import com.arconn.resturant.data.remote.dto.CreateOrderRequest
+import com.arconn.resturant.data.remote.dto.OrderItemRequest
+
 data class MenuFood(
     val id: Long,
     val name: String,
@@ -105,6 +110,42 @@ fun OrdersScreen(
         initial = emptyList()
     )
 
+    var apiProducts by remember {
+        mutableStateOf<List<ProductDto>>(emptyList())
+    }
+
+    var isLoadingProducts by remember {
+        mutableStateOf(true)
+    }
+
+    var apiError by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    // api states
+    var isSubmittingOrder by remember {
+        mutableStateOf(false)
+    }
+
+    var apiOrderId by remember {
+        mutableStateOf<Int?>(null)
+    }
+
+    var submissionMessage by remember {
+        mutableStateOf<String?>(null)
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            apiProducts = RetrofitClient.api.getProducts()
+            apiError = null
+        } catch (e: Exception) {
+            apiError = e.localizedMessage ?: "Unable to load products"
+        } finally {
+            isLoadingProducts = false
+        }
+    }
+
     // Colors are UI properties, not database fields.
     val colors = listOf(
         Color(0xFF315BC5),
@@ -119,18 +160,91 @@ fun OrdersScreen(
         Color(0xFF168C79)
     )
 
-    val menu = products.mapIndexed { index, product ->
+    val menu = apiProducts.mapIndexed { index, product ->
+
         MenuFood(
-            id = product.id,
+            id = product.id.toLong(),
             name = product.name,
-            price = product.salePrice,
+            price = product.price.toDouble(),
             color = colors[index % colors.size]
         )
     }
 
+//    val menu = products.mapIndexed { index, product ->
+//        MenuFood(
+//            id = product.id,
+//            name = product.name,
+//            price = product.salePrice,
+//            color = colors[index % colors.size]
+//        )
+//    }
+
     // Total is calculated from saved order items.
     val grossTotal = orderItems.sumOf {
         it.total
+    }
+
+    fun submitOrderToApi() {
+
+        scope.launch {
+
+            if (orderItems.isEmpty()) {
+                submissionMessage = "Please add items first"
+                return@launch
+            }
+
+            isSubmittingOrder = true
+            submissionMessage = null
+
+            try {
+
+                val request = CreateOrderRequest(
+                    floorName = floorName,
+                    tableName = tableName,
+
+                    items = orderItems.map { item ->
+
+                        OrderItemRequest(
+                            productId = item.productId?.toInt() ?: 0,
+                            quantity = item.quantity
+                        )
+                    }
+                )
+
+                val response = RetrofitClient.api.createOrder(request)
+
+                apiOrderId = response.id
+
+                submissionMessage =
+                    "Test order saved successfully. Order ID: ${response.id}"
+
+            } catch (e: Exception) {
+
+                submissionMessage =
+                    e.localizedMessage ?: "Order submission failed"
+
+            } finally {
+                isSubmittingOrder = false
+            }
+        }
+    }
+
+    Button(
+        onClick = {
+            submitOrderToApi()
+        },
+        enabled = !isSubmittingOrder && orderItems.isNotEmpty(),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        if (isSubmittingOrder) {
+            CircularProgressIndicator()
+        } else {
+            Text("Send Test Order")
+        }
+    }
+
+    submissionMessage?.let { message ->
+        Text(text = message)
     }
 
     itemToDelete?.let { item ->
@@ -368,13 +482,55 @@ fun OrdersScreen(
                 }
 
 
-                if (orderId == null) {
+                if (orderId == null || isLoadingProducts) {
+
                     Box(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator()
                     }
+
+                } else if (apiError != null) {
+
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Unable to load menu")
+                            Text(apiError ?: "")
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        isLoadingProducts = true
+                                        apiError = null
+
+                                        try {
+                                            apiProducts = RetrofitClient.api.getProducts()
+                                        } catch (e: Exception) {
+                                            apiError = e.localizedMessage
+                                                ?: "Unable to load products"
+                                        } finally {
+                                            isLoadingProducts = false
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+
+                } else if (menu.isEmpty()) {
+
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("No available menu products found.")
+                    }
+
                 } else {
                     LazyColumn(
                         modifier = Modifier.weight(1f),

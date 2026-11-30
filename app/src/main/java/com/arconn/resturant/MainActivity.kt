@@ -84,7 +84,7 @@ fun RestaurantApp() {
 
     LaunchedEffect(repository) {
         repository.initializeRestaurant()
-        repository.initializeMenuIfEmpty()
+//        repository.initializeMenuIfEmpty()
     }
 
     Scaffold(
