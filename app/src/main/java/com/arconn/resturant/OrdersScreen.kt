@@ -54,6 +54,8 @@ import com.arconn.resturant.data.remote.RetrofitClient
 import com.arconn.resturant.data.remote.dto.ProductDto
 import com.arconn.resturant.data.remote.dto.CreateOrderRequest
 import com.arconn.resturant.data.remote.dto.OrderItemRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 data class MenuFood(
     val id: Long,
@@ -110,6 +112,7 @@ fun OrdersScreen(
         initial = emptyList()
     )
 
+    // api states
     var apiProducts by remember {
         mutableStateOf<List<ProductDto>>(emptyList())
     }
@@ -122,27 +125,72 @@ fun OrdersScreen(
         mutableStateOf<String?>(null)
     }
 
-    // api states
+    var lastMenuUpdated by remember {
+        mutableStateOf<Long?>(null)
+    }
+
+    var isRefreshingMenu by remember {
+        mutableStateOf(false)
+    }
+
     var isSubmittingOrder by remember {
         mutableStateOf(false)
     }
 
     var apiOrderId by remember {
-        mutableStateOf<Int?>(null)
+        mutableStateOf<Long?>(null)
+    }
+
+    LaunchedEffect(orderId) {
+        val currentOrderId = orderId ?: return@LaunchedEffect
+
+        apiOrderId = repository.getServerOrderId(currentOrderId)
     }
 
     var submissionMessage by remember {
         mutableStateOf<String?>(null)
     }
 
+    var isPrintingBill by remember {
+        mutableStateOf(false)
+    }
+
+    // will check for updates continuously
     LaunchedEffect(Unit) {
-        try {
-            apiProducts = RetrofitClient.api.getProducts()
-            apiError = null
-        } catch (e: Exception) {
-            apiError = e.localizedMessage ?: "Unable to load products"
-        } finally {
-            isLoadingProducts = false
+
+        while (isActive) {
+
+            isRefreshingMenu = true
+
+            try {
+
+                val latestProducts =
+                    RetrofitClient.api.getProducts()
+
+                // Update menu only after a successful API response.
+                apiProducts = latestProducts
+
+                apiError = null
+
+                lastMenuUpdated = System.currentTimeMillis()
+
+            } catch (e: Exception) {
+
+                // Show an error only if the initial menu
+                // has never loaded successfully.
+                if (lastMenuUpdated == null) {
+                    apiError = e.localizedMessage
+                        ?: "Unable to load products"
+                }
+
+            } finally {
+
+                isLoadingProducts = false
+                isRefreshingMenu = false
+            }
+
+            // Refresh every 15 seconds.
+            delay(15_000)
         }
     }
 
@@ -184,68 +232,113 @@ fun OrdersScreen(
         it.total
     }
 
-    fun submitOrderToApi() {
+    fun printBillToApi() {
+
+        if (orderItems.isEmpty()) {
+            submissionMessage = "Please add items first."
+            return
+        }
+
+        val currentOrderId = orderId ?: run {
+            submissionMessage = "Order is not ready."
+            return
+        }
+
+        if (isPrintingBill) return
 
         scope.launch {
 
-            if (orderItems.isEmpty()) {
-                submissionMessage = "Please add items first"
-                return@launch
-            }
-
-            isSubmittingOrder = true
+            isPrintingBill = true
             submissionMessage = null
 
             try {
 
-                val request = CreateOrderRequest(
-                    floorName = floorName,
-                    tableName = tableName,
+                // Check Room first for an existing server order ID.
+                val savedServerId =
+                    repository.getServerOrderId(currentOrderId)
 
-                    items = orderItems.map { item ->
+                if (savedServerId != null) {
 
-                        OrderItemRequest(
-                            productId = item.productId?.toInt() ?: 0,
-                            quantity = item.quantity
-                        )
-                    }
-                )
+                    // Already submitted. Do not send another POST.
+                    apiOrderId = savedServerId
 
-                val response = RetrofitClient.api.createOrder(request)
+                    submissionMessage =
+                        "This order was already saved. Server Order ID: $savedServerId"
 
-                apiOrderId = response.id
+                } else {
 
-                submissionMessage =
-                    "Test order saved successfully. Order ID: ${response.id}"
+                    // Submit only if this order has not been synced.
+                    val request = CreateOrderRequest(
+                        floorName = floorName,
+                        tableName = tableName,
+                        items = orderItems.map { item ->
+
+                            val productId = requireNotNull(item.productId) {
+                                "Invalid product ID: ${item.productName}"
+                            }.toInt()
+
+                            require(productId > 0) {
+                                "Invalid product ID: ${item.productName}"
+                            }
+
+                            OrderItemRequest(
+                                productId = productId,
+                                quantity = item.quantity
+                            )
+                        }
+                    )
+
+                    val response =
+                        RetrofitClient.api.createOrder(request)
+
+                    val serverId = response.id.toLong()
+
+                    // Save the server ID immediately in Room.
+                    repository.markOrderSynced(
+                        localOrderId = currentOrderId,
+                        serverOrderId = serverId
+                    )
+
+                    apiOrderId = serverId
+
+                    submissionMessage =
+                        "Order saved successfully. Server Order ID: $serverId"
+                }
+
+                // Complete the local order.
+                repository.completeOrder(currentOrderId)
+
+                showBill = false
+                showPrintedMessage = true
 
             } catch (e: Exception) {
 
                 submissionMessage =
-                    e.localizedMessage ?: "Order submission failed"
+                    e.localizedMessage ?: "Unable to save order."
 
             } finally {
-                isSubmittingOrder = false
+                isPrintingBill = false
             }
         }
     }
 
-    Button(
-        onClick = {
-            submitOrderToApi()
-        },
-        enabled = !isSubmittingOrder && orderItems.isNotEmpty(),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        if (isSubmittingOrder) {
-            CircularProgressIndicator()
-        } else {
-            Text("Send Test Order")
-        }
-    }
-
-    submissionMessage?.let { message ->
-        Text(text = message)
-    }
+//    Button(
+//        onClick = {
+//            submitOrderToApi()
+//        },
+//        enabled = !isSubmittingOrder && orderItems.isNotEmpty(),
+//        modifier = Modifier.fillMaxWidth()
+//    ) {
+//        if (isSubmittingOrder) {
+//            CircularProgressIndicator()
+//        } else {
+//            Text("Send Test Order")
+//        }
+//    }
+//
+//    submissionMessage?.let { message ->
+//        Text(text = message)
+//    }
 
     itemToDelete?.let { item ->
         AlertDialog(
@@ -331,32 +424,47 @@ fun OrdersScreen(
                             fontWeight = FontWeight.Bold
                         )
 
+                        submissionMessage?.let { message ->
+                            Text(
+                                text = message,
+                                color = Color.Red,
+                                fontSize = 12.sp
+                            )
+                        }
+
                         Text(
                             "Rs. ${grossTotal.toInt()}",
                             fontWeight = FontWeight.Bold
                         )
                     }
+
+
                 }
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        scope.launch {
-                            val currentOrderId = orderId ?: return@launch
-
-                            repository.completeOrder(currentOrderId)
-
-                            showBill = false
-                            showPrintedMessage = true
-                        }
-                    }
+                        printBillToApi()
+                    },
+                    enabled = !isPrintingBill
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Print,
-                        contentDescription = null
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text("Print Bill (Demo)")
+                    if (isPrintingBill) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .width(18.dp)
+                                .height(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Print,
+                            contentDescription = null
+                        )
+
+                        Spacer(Modifier.width(5.dp))
+
+                        Text("Print Bill")
+                    }
                 }
             },
             dismissButton = {
@@ -382,7 +490,11 @@ fun OrdersScreen(
                 Text("Success")
             },
             text = {
-                Text("Bill printed successfully! (Demo)")
+                Text(
+                    "Order saved successfully!\n" +
+                            "Server Order ID: $apiOrderId\n\n" +
+                            "Physical printer integration is not connected yet."
+                )
             },
             confirmButton = {
                 TextButton(
@@ -507,7 +619,10 @@ fun OrdersScreen(
                                         apiError = null
 
                                         try {
-                                            apiProducts = RetrofitClient.api.getProducts()
+                                            val latestProducts = RetrofitClient.api.getProducts()
+                                            apiProducts = latestProducts
+                                            lastMenuUpdated = System.currentTimeMillis()
+                                            apiError = null
                                         } catch (e: Exception) {
                                             apiError = e.localizedMessage
                                                 ?: "Unable to load products"
@@ -668,18 +783,49 @@ fun OrdersScreen(
                             }
                         }
 
-                        // MENU SECTION
+                        // MENU SECTION WITH AUTO-REFRESH INDICATOR
                         item {
-                            Text(
-                                text = "Menu",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF6E174F),
-                                modifier = Modifier.padding(
-                                    top = 12.dp,
-                                    bottom = 6.dp
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+
+                                Text(
+                                    text = "Menu",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF6E174F)
                                 )
-                            )
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+
+                                    if (isRefreshingMenu) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(12.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    }
+
+                                    Text(
+                                        text = lastMenuUpdated?.let {
+                                            "Updated ${
+                                                SimpleDateFormat(
+                                                    "hh:mm:ss a",
+                                                    Locale.getDefault()
+                                                ).format(Date(it))
+                                            }"
+                                        } ?: "Loading menu...",
+                                        fontSize = 10.sp,
+                                        color = Color.Gray
+                                    )
+                                }
+                            }
                         }
 
                         if (menu.isEmpty()) {

@@ -193,6 +193,21 @@ class RestaurantRepository(
         }
     }
 
+    suspend fun getServerOrderId(localOrderId: Long): Long? {
+        return orderDao.getOrderById(localOrderId)?.serverId
+    }
+
+    suspend fun markOrderSynced(
+        localOrderId: Long,
+        serverOrderId: Long
+    ) {
+        orderDao.markOrderSynced(
+            orderId = localOrderId,
+            serverId = serverOrderId
+        )
+    }
+
+    // using for the local test db
     suspend fun initializeMenuIfEmpty() {
         database.withTransaction {
             if (productDao.getProductCount() == 0) {
