@@ -33,4 +33,9 @@ interface RestaurantApi {
     suspend fun getReceipt(
         @Path("orderId") orderId: Int
     ): Map<String, Any>
+    
+
+    @GET("api/menu-version")
+    suspend fun getMenuVersion(): MenuVersionDto
+
 }

@@ -1,7 +1,6 @@
 package com.arconn.resturant
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,9 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,13 +38,13 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.room3.Delete
 import com.arconn.resturant.localdb.entity.OrderItemEntity
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.ui.platform.LocalContext
 
 import com.arconn.resturant.data.remote.RetrofitClient
 import com.arconn.resturant.data.remote.dto.ProductDto
@@ -99,6 +95,30 @@ fun OrdersScreen(
     val products by repository.observeProducts()
         .collectAsState(initial = emptyList())
 
+    // Menu colors
+    val colors = listOf(
+        Color(0xFF315BC5),
+        Color(0xFFD92E25),
+        Color(0xFF087E70),
+        Color(0xFFC638A8),
+        Color(0xFFE3C52B),
+        Color(0xFF263747),
+        Color(0xFF14C927),
+        Color(0xFFD83EBC),
+        Color(0xFF20BEB8),
+        Color(0xFF168C79)
+    )
+
+// Build menu from Room products
+    val menu = products.mapIndexed { index, product ->
+        MenuFood(
+            id = product.id,
+            name = product.name,
+            price = product.salePrice,
+            color = colors[index % colors.size]
+        )
+    }
+
     // Observe saved order items.
     val itemsFlow = remember(orderId) {
         orderId?.let {
@@ -141,12 +161,6 @@ fun OrdersScreen(
         mutableStateOf<Long?>(null)
     }
 
-    LaunchedEffect(orderId) {
-        val currentOrderId = orderId ?: return@LaunchedEffect
-
-        apiOrderId = repository.getServerOrderId(currentOrderId)
-    }
-
     var submissionMessage by remember {
         mutableStateOf<String?>(null)
     }
@@ -155,7 +169,12 @@ fun OrdersScreen(
         mutableStateOf(false)
     }
 
+    var menuSyncMessage by remember {
+        mutableStateOf<String?>(null)
+    }
+
     // will check for updates continuously
+
     LaunchedEffect(Unit) {
 
         while (isActive) {
@@ -164,23 +183,27 @@ fun OrdersScreen(
 
             try {
 
+                // Fetch the latest complete menu from FastAPI.
                 val latestProducts =
                     RetrofitClient.api.getProducts()
 
-                // Update menu only after a successful API response.
-                apiProducts = latestProducts
+                // Synchronize the complete API menu with Room.
+                repository.syncProductsFromApi(latestProducts)
 
+                // API request and Room synchronization succeeded.
                 apiError = null
+                menuSyncMessage = "Menu synchronized"
 
                 lastMenuUpdated = System.currentTimeMillis()
 
             } catch (e: Exception) {
 
-                // Show an error only if the initial menu
-                // has never loaded successfully.
+                // Keep the existing Room menu if API is unavailable.
+                menuSyncMessage = "Offline - showing saved menu"
+
                 if (lastMenuUpdated == null) {
                     apiError = e.localizedMessage
-                        ?: "Unable to load products"
+                        ?: "Unable to synchronize menu"
                 }
 
             } finally {
@@ -189,43 +212,11 @@ fun OrdersScreen(
                 isRefreshingMenu = false
             }
 
-            // Refresh every 15 seconds.
-            delay(15_000)
+            // Synchronize again after 10 seconds.
+            delay(10_000)
         }
     }
 
-    // Colors are UI properties, not database fields.
-    val colors = listOf(
-        Color(0xFF315BC5),
-        Color(0xFFD92E25),
-        Color(0xFF087E70),
-        Color(0xFFC638A8),
-        Color(0xFFE3C52B),
-        Color(0xFF263747),
-        Color(0xFF14C927),
-        Color(0xFFD83EBC),
-        Color(0xFF20BEB8),
-        Color(0xFF168C79)
-    )
-
-    val menu = apiProducts.mapIndexed { index, product ->
-
-        MenuFood(
-            id = product.id.toLong(),
-            name = product.name,
-            price = product.price.toDouble(),
-            color = colors[index % colors.size]
-        )
-    }
-
-//    val menu = products.mapIndexed { index, product ->
-//        MenuFood(
-//            id = product.id,
-//            name = product.name,
-//            price = product.salePrice,
-//            color = colors[index % colors.size]
-//        )
-//    }
 
     // Total is calculated from saved order items.
     val grossTotal = orderItems.sumOf {
@@ -321,24 +312,6 @@ fun OrdersScreen(
             }
         }
     }
-
-//    Button(
-//        onClick = {
-//            submitOrderToApi()
-//        },
-//        enabled = !isSubmittingOrder && orderItems.isNotEmpty(),
-//        modifier = Modifier.fillMaxWidth()
-//    ) {
-//        if (isSubmittingOrder) {
-//            CircularProgressIndicator()
-//        } else {
-//            Text("Send Test Order")
-//        }
-//    }
-//
-//    submissionMessage?.let { message ->
-//        Text(text = message)
-//    }
 
     itemToDelete?.let { item ->
         AlertDialog(
@@ -478,6 +451,69 @@ fun OrdersScreen(
             }
         )
     }
+
+
+    val context = LocalContext.current
+
+    val menuPreferences = remember {
+        context.getSharedPreferences(
+            "restaurant_menu_sync",
+            android.content.Context.MODE_PRIVATE
+        )
+    }
+
+
+
+    LaunchedEffect(Unit) {
+
+        while (isActive) {
+
+            isRefreshingMenu = true
+
+            try {
+
+                // Ask the server for its current menu version.
+                val serverVersion =
+                    RetrofitClient.api.getMenuVersion().version
+
+                // Read the last successfully synchronized version.
+                val localVersion =
+                    menuPreferences.getString("menu_version", null)
+
+                // Download products only if the version has changed.
+                if (serverVersion != localVersion) {
+
+                    val latestProducts =
+                        RetrofitClient.api.getProducts()
+
+                    // Save API products into Room.
+                    repository.syncProductsFromApi(latestProducts)
+
+                    // Save the version only after successful synchronization.
+                    menuPreferences.edit()
+                        .putString("menu_version", serverVersion)
+                        .apply()
+
+                    menuSyncMessage = "Menu updated"
+                } else {
+                    menuSyncMessage = "Menu is up to date"
+                }
+
+            } catch (e: Exception) {
+
+                // Keep the existing Room menu if the API is unavailable.
+                menuSyncMessage = "Offline - showing saved menu"
+
+            } finally {
+
+                isRefreshingMenu = false
+            }
+
+            // Check again after 15 seconds.
+            delay(15_000)
+        }
+    }
+
 
 // DEMO PRINT SUCCESS
     if (showPrintedMessage) {

@@ -9,7 +9,7 @@ object RetrofitClient {
 
     // Change this IP to your computer's LAN IP.
     private const val BASE_URL =
-        "http://192.168.18.18:8000/"
+        "http://192.168.18.41:8000/"
 
     private val loggingInterceptor =
         HttpLoggingInterceptor().apply {
